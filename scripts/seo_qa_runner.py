@@ -111,6 +111,47 @@ def extract_basic_article_stats(text: str, site_domain: str | None = None) -> di
     }
 
 
+def build_llm_review_items(article: dict, link_report: dict, serp_report: dict | None) -> list[str]:
+    """Identify items that require LLM semantic judgment.
+
+    Scripts handle deterministic checks. This list flags ambiguous cases where
+    a human or LLM must apply editorial judgment. Do not auto-pass or auto-fail
+    on these items — they require contextual reasoning.
+    """
+    items: list[str] = []
+
+    # 1. Borderline TIER-D sources (source_quality == "weak", not "reject")
+    #    "reject" is clear-cut; "weak" needs editorial judgment on context.
+    for link in link_report.get("weak_sources", []):
+        if link.get("source_quality") == "weak":
+            items.append(f"TIER-D borderline source — editorial judgment needed: {link['url']}")
+
+    # 2. Keyword intent alignment — scripts cannot evaluate semantic relevance.
+    h1 = article.get("h1", "")
+    if h1:
+        items.append(f"Verify H1 semantic intent matches target keyword: \"{h1}\"")
+
+    # 3. Word count near threshold (1800–2200 is the boundary zone around the
+    #    2000-word floor for most comparison/guide content).
+    wc = article.get("word_count", 0)
+    if 1800 < wc < 2200:
+        items.append(
+            f"Word count {wc} is in the boundary zone (1800–2200) — "
+            "verify whether content depth is sufficient for this article type"
+        )
+
+    # 4. SERP overlap near the 45% fail threshold.
+    if serp_report and not serp_report.get("_error"):
+        overlap = serp_report.get("summary", {}).get("article_term_overlap_percent", 100)
+        if 40 <= overlap <= 55:
+            items.append(
+                f"SERP keyword overlap {overlap}% is near the 45% threshold — "
+                "verify whether missing terms are genuinely relevant or just noise"
+            )
+
+    return items
+
+
 def determine_verdict(link_report: dict, serp_report: dict | None, article_stats: dict, config: dict) -> tuple[str, dict, dict]:
     critical = {"seo_risks": [], "citation_risks": []}
     warnings = {"seo_risks": [], "citation_risks": []}
@@ -163,7 +204,15 @@ def render_markdown(report: dict) -> str:
     if report.get("keyword"):
         lines.append(f"- **Keyword:** {report['keyword']}")
     lines.append(f"- **Verdict:** **{report['verdict']}**")
+    lines.append(f"- **LLM review required:** {'Yes' if report.get('llm_review_required') else 'No'}")
     lines.append("")
+
+    if report.get("llm_review_items"):
+        lines.append("## LLM Review Items")
+        lines.append("These items require editorial / semantic judgment — scripts cannot decide them automatically:")
+        for item in report["llm_review_items"]:
+            lines.append(f"- {item}")
+        lines.append("")
 
     lines.append("## Snapshot")
     snap = report["article"]
@@ -299,11 +348,15 @@ def main() -> int:
     if args.mode == "writer" and verdict == "FAIL" and has_critical:
         verdict = "REVISE"
 
+    llm_review_items = build_llm_review_items(article_stats, link_report, serp_report)
+
     report = {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "mode": args.mode,
         "keyword": args.keyword,
         "verdict": verdict,
+        "llm_review_required": len(llm_review_items) > 0,
+        "llm_review_items": llm_review_items,
         "critical_issues": critical,
         "warnings": warnings,
         "article": {

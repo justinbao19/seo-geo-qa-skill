@@ -126,7 +126,7 @@ def fetch(url: str):
 
 def jina_fetch(url: str) -> str:
     """Fetch a URL via Jina Reader (r.jina.ai) and return Markdown content.
-    Bypasses Cloudflare and other anti-bot measures using a real browser renderer.
+    Uses browser rendering for reliable content access on JavaScript-heavy pages.
     No API key required for basic usage."""
     jina_url = JINA_BASE + url
     req = Request(jina_url, headers={"User-Agent": USER_AGENT, "Accept": "text/markdown"})
@@ -163,7 +163,7 @@ def ddg_search(query: str, limit: int) -> list[str]:
             if len(urls) >= limit:
                 break
 
-    # Fallback: Jina renders DDG with a real browser, bypassing bot detection.
+    # Fallback: Jina renders DDG with a real browser for reliable content access.
     # DDG wraps result URLs in redirect links: duckduckgo.com/l/?uddg=<url-encoded-url>
     # so we must extract and decode the uddg param, same logic as SERPParser.
     if not urls:
@@ -223,7 +223,7 @@ def parse_doc_from_markdown(url: str, md: str) -> CompetitorDoc | None:
 
 
 def parse_doc(url: str) -> CompetitorDoc | None:
-    # Primary: Jina Reader — renders with a real browser, bypasses Cloudflare/anti-bot
+    # Primary: Jina Reader — renders with a real browser for reliable content access on JS-heavy pages
     md = jina_fetch(url)
     doc = parse_doc_from_markdown(url, md)
     if doc:
